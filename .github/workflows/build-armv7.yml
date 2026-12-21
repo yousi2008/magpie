@@ -1,0 +1,81 @@
+name: Build armeabi-v7a APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      magpie_ref:
+        description: "yetone/magpie tag or branch (empty = latest release)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick magpie version
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.magpie_ref }}
+        run: |
+          ref="${WANTED:-$(gh release view --repo yetone/magpie --json tagName -q .tagName)}"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: yetone/magpie
+          ref: ${{ steps.ref.outputs.ref }}
+          path: magpie-src
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: magpie-src/go.mod
+          cache-dependency-path: magpie-src/go.sum
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+          test -f "$ANDROID_HOME/platforms/android-34/android.jar"
+
+      - name: Compile magpie for armv7
+        working-directory: magpie-src
+        env:
+          CGO_ENABLED: "1"
+          GOOS: android
+          GOARCH: arm
+          GOARM: "7"
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          export CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi26-clang"
+          go build -tags nogui,grpcnotrace -trimpath \
+            -ldflags "-s -w -X main.version=${REF#v}" \
+            -o "$GITHUB_WORKSPACE/lib/armeabi-v7a/libmagpie.so" .
+
+      - name: Build unsigned APK
+        run: |
+          export ABI=armeabi-v7a
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          export BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          export AAPT2="$BUILD_TOOLS/aapt2" ZIPALIGN="$BUILD_TOOLS/zipalign"
+          export JDK_BIN="$JAVA_HOME/bin"
+          bash build.sh
+          version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
+          cp build/aligned.apk "magpie-$version-armeabi-v7a-unsigned.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magpie-armeabi-v7a-unsigned
+          path: "*-armeabi-v7a-unsigned.apk"
+          if-no-files-found: error
