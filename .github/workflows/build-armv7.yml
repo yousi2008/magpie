@@ -49,7 +49,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
           test -f "$ANDROID_HOME/platforms/android-34/android.jar"
 
-      - name: Patch 32-bit overflows
+      - name: Patch magpie for 32-bit
         working-directory: magpie-src
         run: |
           for spot in internal/redact/known.go:771 internal/redact/sent_file.go:518; do
@@ -58,6 +58,9 @@ jobs:
               || { echo "$spot has moved, update the patch"; exit 1; }
             sed -i "${line}s/math\.MaxUint32/math.MaxInt32/g" "$file"
           done
+          sed -i 's/ru\.Maxrss << 10/int64(ru.Maxrss) << 10/' internal/proc/peak_linux.go
+          grep -q 'int64(ru\.Maxrss) << 10' internal/proc/peak_linux.go \
+            || { echo "Maxrss patch did not apply"; exit 1; }
 
       - name: Compile magpie for armv7
         working-directory: magpie-src
@@ -69,7 +72,7 @@ jobs:
           REF: ${{ steps.ref.outputs.ref }}
         run: |
           export CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi26-clang"
-          go build -tags nogui,grpcnotrace -trimpath \
+          go build -gcflags=all=-e -tags nogui,grpcnotrace -trimpath \
             -ldflags "-s -w -X main.version=${REF#v}" \
             -o "$GITHUB_WORKSPACE/lib/armeabi-v7a/libmagpie.so" .
 
