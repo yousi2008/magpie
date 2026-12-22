@@ -61,6 +61,15 @@ jobs:
           sed -i 's/ru\.Maxrss << 10/int64(ru.Maxrss) << 10/' internal/proc/peak_linux.go
           grep -q 'int64(ru\.Maxrss) << 10' internal/proc/peak_linux.go \
             || { echo "Maxrss patch did not apply"; exit 1; }
+          f=internal/pii/rulefile_linux.go
+          sed -i -E '27s/stat\.Ctim\.(Sec|Nsec)/int64(stat.Ctim.\1)/g' "$f"
+          sed -n '27p' "$f" | grep 'int64(stat\.Ctim\.Sec)' \
+            || { echo "$f:27 patch did not apply"; exit 1; }
+          f=internal/sessions/codex_titles.go
+          sed -n '63p' "$f"
+          sed -i -E '63s/1 *<< *32 *- *1/1<<31 - 1/' "$f"
+          sed -n '63p' "$f" | grep '1<<31 - 1' \
+            || { echo "$f:63 patch did not apply"; exit 1; }
 
       - name: Compile magpie for armv7
         working-directory: magpie-src
